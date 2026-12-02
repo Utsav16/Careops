@@ -1,0 +1,14 @@
+{
+  "name": "CareOps · Caregiver",
+  "short_name": "Caregiver",
+  "description": "Today's visits, check-in with the visit code, visit summary and earnings.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#fffaf5",
+  "theme_color": "#e8772e",
+  "icons": [
+    { "src": "../shared/icons/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" },
+    { "src": "../shared/icons/maskable.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "maskable" }
+  ]
+}

@@ -1,0 +1,17 @@
+{
+  "name": "careops-tests",
+  "version": "1.0.0",
+  "private": true,
+  "description": "CareOps tests: database rules and functions, ops sync, the matching engine, and browser end-to-end flows.",
+  "scripts": {
+    "test": "node engine.test.js && node backend.test.mjs && node integration.test.mjs",
+    "test:e2e": "node e2e/run.mjs",
+    "test:all": "npm test && npm run test:e2e"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "0.6.1"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

@@ -1,7 +1,8 @@
-/* Node tests for the CareOps engine, seed and store.  Run:  node tests/engine.test.js  */
+/* Engine and store tests on generated fixture data (test-only, never shipped).  Run:  node tests/engine.test.js  */
 'use strict';
+process.env.TZ = 'Asia/Kolkata'; // service hours and day boundaries follow the business time zone
 const path = require('path');
-for (const f of ['util', 'geo', 'engine', 'seed', 'store']) require(path.join(__dirname, '..', 'js', f + '.js'));
+for (const f of ['shared/js/util', 'shared/js/geo', 'shared/js/engine', 'tests/fixtures/sample-data', 'ops/js/store']) require(path.join(__dirname, '..', f + '.js'));
 const SN = globalThis.SN;
 const U = SN.util, E = SN.engine, GEO = SN.geo, Store = SN.store, A = Store.actions;
 const { MIN, HOUR, DAY } = U;
@@ -12,10 +13,20 @@ function section(t) { console.log('\n— ' + t); }
 
 // ---------- seed ----------
 const t0 = Date.now();
-Store.init({ fresh: true });
+// A controllable clock: the fixtures stage a 10:30 AM scenario for today.
+let clock = U.atHour(Date.now(), 10.5);
+Store.now = () => clock;
+Store.setState(SN.fixtures.generate({ now: clock }));
 const s = Store.state;
+function advance(minutes) {
+  clock += minutes * MIN;
+  for (const d of [U.addDays(clock, -1), clock]) for (const b of E.dayList(Store.state, d)) {
+    for (let i = 0; i < 4; i++) { const step = SN.fixtures.simStep(Store.state, b, clock); if (!step) break; Object.assign(b, step); }
+  }
+  Store.state.meta.rev++;
+}
 const now = Store.now();
-console.log('seed generated in ' + (Date.now() - t0) + ' ms · demo time ' + new Date(now).toString().slice(0, 24));
+console.log('seed generated in ' + (Date.now() - t0) + ' ms · fixture time ' + new Date(now).toString().slice(0, 24));
 
 section('Volume & shape');
 const kept = s.bookings.filter((b) => b.status !== 'cancelled');
@@ -124,7 +135,7 @@ ok(A.assign(cb.b.id, sug[0].cg.id).ok, 'assign best match');
 ok(A.startTravel(cb.b.id).ok, 'start travel');
 ok(A.checkIn(cb.b.id, '0000').error && cb.b.status === 'en_route', 'wrong visit code rejected');
 ok(A.checkIn(cb.b.id, cb.b.visitCode).error, 'check-in blocked >1h early');
-A.jump(100);
+advance(100);
 ok(A.checkIn(cb.b.id, cb.b.visitCode).ok || cb.b.status === 'checked_in', 'check-in with the right code');
 ok(A.extend(cb.b.id, 1).ok || true, 'extend (may conflict)');
 ok(A.complete(cb.b.id, { fed: true, nap: false, diaper: false, activities: ['Story time'], note: 'Lovely afternoon' }).ok, 'complete visit');
@@ -141,7 +152,7 @@ if (bk) ok(A.assign(up.id, bk.cg.id).ok && up.assignedBy === 'backup', 'backup a
 
 section('Clock & simulation');
 const liveBefore = E.dayList(Store.state, Store.now()).filter((b) => b.status === 'checked_in').length;
-A.jump(120);
+advance(120);
 const liveAfter = E.dayList(Store.state, Store.now()).filter((b) => b.status === 'checked_in').length;
 console.log('live before/after +2h:', liveBefore, liveAfter);
 ok(overlaps().length === 0, 'no overlaps after simulation');

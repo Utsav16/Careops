@@ -1,4 +1,7 @@
 node_modules/
+tests/e2e/out/
 .DS_Store
 Thumbs.db
 *.log
+.env
+.env.*
