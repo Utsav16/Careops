@@ -16,7 +16,60 @@
   const liveAreas = () => (cfg().areas || []).filter((a) => a.status === 'live');
   const areaName = (id) => ((cfg().areas || []).find((a) => a.id === id) || {}).name || '';
   const isOpen = (b) => b.status !== 'completed' && b.status !== 'cancelled';
-  const go = (screen) => { P.screen = screen; P.sheet = null; G.scrollTo(0, 0); render(); };
+  // ---------- navigation: every screen has its own address (#/track/BK-…), so reload and the phone's Back button work ----------
+  const AUTH_HASH = /(access_token|error_description|type)=/;
+  function routeFromHash() {
+    const h = (G.location.hash || '').replace(/^#\/?/, '');
+    if (AUTH_HASH.test(h)) return { tab: 'home', screen: null };
+    const [a, b] = h.split('/').map((x) => { try { return decodeURIComponent(x); } catch (e) { return x; } });
+    if (a === 'bookings' || a === 'messages') return { tab: a, screen: null };
+    if (a === 'profile') return { tab: 'profile', screen: b === 'edit' ? { type: 'profile' } : null };
+    if (a === 'book') return { tab: 'home', screen: { type: 'book', fav: b || null } };
+    if (a === 'track' && b) return { tab: 'bookings', screen: { type: 'track', id: b } };
+    if (a === 'thread' && b) return { tab: 'messages', screen: { type: 'thread', id: b } };
+    if (a === 'new-message') return { tab: 'messages', screen: { type: 'newmsg', bookingId: b || null } };
+    if (a === 'child') return { tab: 'profile', screen: { type: 'child', id: b && b !== 'new' ? b : null } };
+    return { tab: 'home', screen: null };
+  }
+  function hashFor(tab, sc) {
+    const e = encodeURIComponent;
+    if (!sc) return tab === 'home' ? '#/' : '#/' + tab;
+    if (sc.type === 'book') return '#/book' + (sc.fav ? '/' + e(sc.fav) : '');
+    if (sc.type === 'track') return '#/track/' + e(sc.id);
+    if (sc.type === 'thread') return '#/thread/' + e(sc.id);
+    if (sc.type === 'newmsg') return '#/new-message' + (sc.bookingId ? '/' + e(sc.bookingId) : '');
+    if (sc.type === 'child') return '#/child/' + (sc.id ? e(sc.id) : 'new');
+    if (sc.type === 'profile') return '#/profile/edit';
+    return '#/';
+  }
+  function newDraft(fav) {
+    const f = fam();
+    if (!f || !f.children.length) return;
+    P.draft = { kids: [f.children[0].id], day: U.hourOf(Date.now()) > 18 ? 1 : 0, start: null, hours: 3, fav: fav || null };
+    P.notes = '';
+  }
+  function applyRoute(r) {
+    if (r.screen && r.screen.type === 'book' && (!P.draft || P.draft.fav !== (r.screen.fav || null))) newDraft(r.screen.fav);
+    if (r.screen && r.screen.type === 'book' && !P.draft) r = { tab: 'home', screen: null };
+    if (r.screen && r.screen.type === 'track' && !(P.screen && P.screen.type === 'track' && P.screen.id === r.screen.id)) P.stars = 0;
+    P.tab = r.tab;
+    P.screen = r.screen;
+    P.sheet = null;
+  }
+  // Move to a screen. replace: true swaps the current history entry (e.g. after sending a booking).
+  function navigate(tab, screen, o) {
+    const hash = hashFor(tab, screen);
+    if (G.location.hash !== hash) G.history[o && o.replace ? 'replaceState' : 'pushState']({ careops: true }, '', hash);
+    applyRoute(routeFromHash());
+    G.scrollTo(0, 0);
+    render();
+  }
+  // The on-screen back arrow: step back if we came from inside the app, otherwise go to the tab's main screen.
+  function goBack() {
+    if (G.history.state && G.history.state.careops) G.history.back();
+    else navigate(P.tab, null, { replace: true });
+  }
+  G.addEventListener('popstate', () => { if (P.phase === 'ready') { applyRoute(routeFromHash()); render(); } });
 
   // ---------- data ----------
   // quiet: keep the current screen on errors. soft: skip the re-render while the user is typing (background polls).
@@ -282,21 +335,20 @@
   // ---------- actions ----------
   const startOfDraft = () => { const d = P.draft; return U.atHour(U.addDays(U.startOfDay(Date.now()), d.day), d.start); };
   UI.act({
-    'p-tab'(el) { P.tab = el.dataset.k; P.screen = null; G.scrollTo(0, 0); render(); },
-    'p-back'() { go(null); },
+    'p-tab'(el) { navigate(el.dataset.k, null); },
+    'p-back'() { goBack(); },
     'p-retry'() { start(); },
     async 'p-signout'() {
       stopPolling();
       await B.auth.signOut();
       Object.assign(P, { data: null, phase: 'auth', tab: 'home', screen: null, sheet: null, draft: null, notes: '', stars: 0 });
+      G.history.replaceState(null, '', '#/');
       AU.mode = 'signin';
       render();
     },
     'p-book'(el) {
-      const f = fam();
-      P.draft = { kids: [f.children[0].id], day: U.hourOf(Date.now()) > 18 ? 1 : 0, start: null, hours: 3, fav: el.dataset.fav || null };
-        P.notes = '';
-      go({ type: 'book' });
+      newDraft(el.dataset.fav || null);
+      navigate('home', { type: 'book', fav: el.dataset.fav || null });
     },
     'p-kid'(el) { const d = P.draft, i = d.kids.indexOf(el.dataset.id); if (i >= 0) { if (d.kids.length > 1) d.kids.splice(i, 1); } else d.kids.push(el.dataset.id); render(); },
     'p-set'(el) { P.draft[el.dataset.k] = Number(el.dataset.v); render(); },
@@ -305,21 +357,21 @@
       if (d.start == null) return;
       el.disabled = true;
       const res = await act(() => API.requestBooking({ childIds: d.kids, start: startOfDraft(), hours: d.hours, notes: P.notes, preferredCgId: d.fav }), 'Request sent · we will confirm your babysitter soon');
-      if (res) { P.notes = ''; P.draft = null; P.screen = { type: 'track', id: res.id }; P.tab = 'home'; render(); }
+      if (res) { P.notes = ''; P.draft = null; navigate('bookings', { type: 'track', id: res.id }, { replace: true }); }
       else el.disabled = false;
     },
-    'p-track'(el) { P.stars = 0; go({ type: 'track', id: el.dataset.id }); },
+    'p-track'(el) { navigate('bookings', { type: 'track', id: el.dataset.id }); },
     'p-star'(el) { P.stars = Number(el.dataset.v); render(); },
     'p-cancel'(el) { P.sheet = { type: 'cancel', id: el.dataset.id }; render(); },
     'p-sheet-close'() { P.sheet = null; render(); },
     'p-sheet-bg'(el, e) { if (e.target === el) { P.sheet = null; render(); } },
     async 'p-cancel-go'(el) { const id = P.sheet.id; P.sheet = null; await act(() => API.cancel(id, el.dataset.r), 'Booking cancelled'); },
-    'p-newmsg'(el) { go({ type: 'newmsg', bookingId: el.dataset.id || null }); },
-    'p-thread'(el) { go({ type: 'thread', id: el.dataset.id }); },
-    'p-edit-profile'() { go({ type: 'profile' }); },
-    'p-child'(el) { go({ type: 'child', id: el.dataset.id || null }); },
+    'p-newmsg'(el) { navigate('messages', { type: 'newmsg', bookingId: el.dataset.id || null }); },
+    'p-thread'(el) { navigate('messages', { type: 'thread', id: el.dataset.id }); },
+    'p-edit-profile'() { navigate('profile', { type: 'profile' }); },
+    'p-child'(el) { navigate('profile', { type: 'child', id: el.dataset.id || null }); },
     'p-child-remove'(el) {
-      UI.confirm('Remove this child?', 'Past visits stay on record.', 'Remove', async () => { const r = await act(() => API.removeChild(el.dataset.id), 'Removed'); if (r) go(null); }, true);
+      UI.confirm('Remove this child?', 'Past visits stay on record.', 'Remove', async () => { const r = await act(() => API.removeChild(el.dataset.id), 'Removed'); if (r) goBack(); }, true);
     },
     async 'p-redeem'() {
       const input = G.document.getElementById('p-code'), err = G.document.getElementById('p-code-err');
@@ -340,12 +392,12 @@
       } catch (e) { UI.formError(form, e.message); }
     },
     async 'p-profile'(form, fd) {
-      try { await API.saveProfile({ name: fd.get('name'), partner: fd.get('partner'), phone: fd.get('phone'), area: fd.get('area'), society: fd.get('society'), address: fd.get('address'), notes: fd.get('notes') }); UI.toast('Saved'); P.screen = null; await refresh(); }
+      try { await API.saveProfile({ name: fd.get('name'), partner: fd.get('partner'), phone: fd.get('phone'), area: fd.get('area'), society: fd.get('society'), address: fd.get('address'), notes: fd.get('notes') }); UI.toast('Saved'); await refresh(true, false); goBack(); }
       catch (e) { UI.formError(form, e.message); }
     },
     async 'p-child'(form, fd) {
       const dob = fd.get('cdob') ? U.fromDayKey(String(fd.get('cdob'))) : NaN;
-      try { await API.saveChild({ id: form.dataset.id || null, name: fd.get('cname'), dob }); UI.toast('Saved'); P.screen = null; await refresh(); }
+      try { await API.saveChild({ id: form.dataset.id || null, name: fd.get('cname'), dob }); UI.toast('Saved'); await refresh(true, false); goBack(); }
       catch (e) { UI.formError(form, e.message); }
     },
     async 'p-rate'(form, fd) {
@@ -358,15 +410,30 @@
       catch (e) { UI.formError(form, e.message); }
     },
     async 'p-newmsg'(form, fd) {
-      try { const r = await API.send(null, fd.get('subject'), fd.get('text'), form.dataset.booking || null); UI.toast('Sent · we usually reply within minutes'); await refresh(); go({ type: 'thread', id: r.id }); }
+      try { const r = await API.send(null, fd.get('subject'), fd.get('text'), form.dataset.booking || null); UI.toast('Sent · we usually reply within minutes'); await refresh(true, false); navigate('messages', { type: 'thread', id: r.id }, { replace: true }); }
       catch (e) { UI.formError(form, e.message); }
     },
   });
   // Keep the booking notes in sync without re-rendering on every key press.
   G.document.addEventListener('input', (e) => { dirty = true; if (e.target.id === 'p-notes') P.notes = e.target.value; }, true);
 
+  // ---------- live updates ----------
+  // The database bumps a small "signal" row for this account whenever its family, bookings or messages change
+  // (see supabase/migrations/…_live_updates.sql); Realtime pushes that here and we fetch fresh data at once.
+  function startLive(uid) {
+    if (P.live) P.live.stop();
+    P.live = B.live('parent-' + uid, [{ table: 'app_signals', filter: 'user_id=eq.' + uid }],
+      () => { clearTimeout(P.liveT); P.liveT = setTimeout(() => refresh(true), 120); },
+      (status) => { if (status === 'SUBSCRIBED') refresh(true); });
+  }
+  function schedulePoll() {
+    clearTimeout(P.timer);
+    const every = P.live && P.live.status === 'SUBSCRIBED' ? 30000 : 12000;
+    P.timer = setTimeout(async () => { if (!G.document.hidden && (P.phase === 'ready' || P.phase === 'onboard')) await refresh(true); schedulePoll(); }, every);
+  }
+
   // ---------- start-up ----------
-  function stopPolling() { if (P.timer) clearInterval(P.timer); P.timer = null; }
+  function stopPolling() { clearTimeout(P.timer); P.timer = null; if (P.live) { P.live.stop(); P.live = null; } }
   async function start() {
     stopPolling();
     P.phase = 'loading';
@@ -376,7 +443,10 @@
       if (B.recovery) { B.recovery = false; if (session) { AU.mode = 'newpass'; P.phase = 'auth'; render(); return; } }
       if (!session) { P.phase = 'auth'; render(); return; }
       await refresh();
-      P.timer = setInterval(() => { if (!G.document.hidden && (P.phase === 'ready' || P.phase === 'onboard')) refresh(true); }, 12000);
+      applyRoute(routeFromHash());
+      render();
+      startLive(session.user.id);
+      schedulePoll();
       G.dispatchEvent(new G.CustomEvent('careops:ready', { detail: { app: 'parent' } }));
     } catch (e) { P.phase = 'error'; P.error = e.message; render(); }
   }

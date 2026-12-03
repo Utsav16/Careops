@@ -65,7 +65,7 @@
     if (/JWT expired|invalid JWT|refresh token/i.test(m)) return 'Your session has expired. Please sign in again.';
     if (/permission denied|row-level security/i.test(m)) return 'You don’t have access to do that.';
     if (/Invalid login credentials/i.test(m)) return 'Wrong email or password.';
-    if (/User already registered/i.test(m)) return 'An account with this email already exists. Sign in instead.';
+    if (/already registered|already been registered|already exists/i.test(m)) return 'This email already has an account (one account works in every CareOps app). Sign in instead, or use “Forgot password?”.';
     if (/Email not confirmed/i.test(m)) return 'Please confirm your email first (check your inbox), then sign in.';
     if (/rate limit exceeded|for security purposes/i.test(m)) return 'Too many tries. Please wait a minute and try again.';
     return m || 'Something went wrong. Please try again.';
@@ -85,24 +85,27 @@
     return data;
   };
 
+  const cleanEmail = (e) => String(e || '').trim().toLowerCase();
   B.auth = {
     async session() { const { data } = await B.client.auth.getSession(); return data ? data.session : null; },
     async signIn(email, password) {
-      const { data, error } = await B.client.auth.signInWithPassword({ email: String(email || '').trim(), password });
+      const { data, error } = await B.client.auth.signInWithPassword({ email: cleanEmail(email), password });
       if (error) throw B.error(error);
       return data.session;
     },
     async signUp(email, password, name) {
       const { data, error } = await B.client.auth.signUp({
-        email: String(email || '').trim(), password,
+        email: cleanEmail(email), password,
         options: { data: { full_name: String(name || '').trim() }, emailRedirectTo: G.location.href.split('#')[0].split('?')[0] },
       });
       if (error) throw B.error(error);
+      // With "Confirm email" on, Supabase answers a repeat sign-up with a user that has no identities instead of an error.
+      if (data && data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) throw B.error({ message: 'User already registered' });
       return data;
     },
     async signOut() { try { await B.client.auth.signOut(); } catch (e) { /* already signed out */ } },
     async resetPassword(email) {
-      const { error } = await B.client.auth.resetPasswordForEmail(String(email || '').trim(), { redirectTo: G.location.href.split('#')[0].split('?')[0] });
+      const { error } = await B.client.auth.resetPasswordForEmail(cleanEmail(email), { redirectTo: G.location.href.split('#')[0].split('?')[0] });
       if (error) throw B.error(error);
     },
     async updatePassword(password) {
@@ -110,5 +113,19 @@
       if (error) throw B.error(error);
     },
     onChange(cb) { return B.client.auth.onAuthStateChange(cb); },
+  };
+
+  // Live updates (Supabase Realtime). filters: [{ table, filter }] (no table = every published table).
+  // onChange fires for each change this user is allowed to see. The handle's status is 'SUBSCRIBED' while live.
+  B.live = (name, filters, onChange, onStatus) => {
+    const c = B.client;
+    const handle = { status: 'off', stop() {} };
+    if (!c || typeof c.channel !== 'function') return handle;
+    let ch = c.channel(name);
+    for (const f of filters) ch = ch.on('postgres_changes', Object.assign({ event: '*', schema: 'public' }, f), (p) => { try { onChange(p); } catch (e) { console.error(e); } });
+    handle.status = 'connecting';
+    ch.subscribe((status) => { handle.status = status; if (onStatus) onStatus(status); });
+    handle.stop = () => { handle.status = 'off'; try { c.removeChannel(ch); } catch (e) { /* already closed */ } };
+    return handle;
   };
 })(typeof window !== 'undefined' ? window : globalThis);

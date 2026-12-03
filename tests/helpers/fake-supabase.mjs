@@ -1,5 +1,6 @@
 // A small stand-in for @supabase/supabase-js that runs against PGlite (real Postgres compiled to WASM).
-// It implements only what CareOps uses: auth (password sign-in), rpc(), and a subset of the query builder.
+// It implements only what CareOps uses: auth (password sign-in), rpc(), a subset of the query builder, and
+// Realtime "postgres_changes" (fed by NOTIFY triggers from tests/helpers/realtime-stub.sql).
 // Every request runs as the Supabase role `anon` or `authenticated` with the user's JWT claims, so row-level
 // security and function grants behave exactly as they do on a hosted project. Works in Node and the browser.
 
@@ -33,7 +34,13 @@ function toError(e) {
 }
 
 export function createFakeSupabase(db, opts = {}) {
+  // opts.storageKey keeps the session in sessionStorage so a page reload stays signed in (browser tests).
+  const store = opts.storageKey && typeof sessionStorage !== 'undefined' ? sessionStorage : null;
   let session = null;
+  if (store) { try { session = JSON.parse(store.getItem(opts.storageKey) || 'null'); } catch (e) { session = null; } }
+  const saveSession = () => { if (store) { if (session) store.setItem(opts.storageKey, JSON.stringify(session)); else store.removeItem(opts.storageKey); } };
+  // opts.confirmEmail mimics Supabase with "Confirm email" switched on.
+  let confirmEmail = !!opts.confirmEmail;
   const listeners = new Set();
   const columnTypes = new Map();
   const fnTypes = new Map();
@@ -162,6 +169,38 @@ export function createFakeSupabase(db, opts = {}) {
     }
   }
 
+  const channels = new Set();
+  let listening = null;
+  function listen() {
+    if (!listening) listening = db.listen('careops_changes', (payload) => { setTimeout(() => dispatch(JSON.parse(payload)), 0); });
+    return listening;
+  }
+  async function visible(change) {
+    const col = change.table === 'app_signals' ? 'user_id' : 'id';
+    if (change[col] == null) return false;
+    const res = await run((tx) => tx.query('select 1 from public.' + ident(change.table) + ' where ' + ident(col) + '::text = $1', [String(change[col])]));
+    return res.rows.length > 0;
+  }
+  async function dispatch(change) {
+    for (const ch of Array.from(channels)) {
+      for (const b of ch.bindings) {
+        const f = b.filter;
+        if ((f.schema || 'public') !== change.schema) continue;
+        if (f.table && f.table !== change.table) continue;
+        if (f.event && f.event !== '*' && f.event !== change.type) continue;
+        if (f.filter) {
+          const m = /^(\w+)=eq\.(.+)$/.exec(f.filter);
+          if (!m || String(change[m[1]]) !== m[2]) continue;
+        }
+        let ok = change.type === 'DELETE'; // like Supabase, deletes are not filtered by row-level security
+        if (!ok) { try { ok = await visible(change); } catch (e) { ok = false; } }
+        if (!ok || !ch.joined) continue;
+        const rec = { id: change.id, user_id: change.user_id };
+        try { b.cb({ schema: change.schema, table: change.table, eventType: change.type, new: change.type === 'DELETE' ? {} : rec, old: change.type === 'DELETE' ? rec : {} }); } catch (e) { /* listener errors are not ours */ }
+      }
+    }
+  }
+
   const client = {
     from: (table) => new Query(table),
     async rpc(fn, args) {
@@ -186,24 +225,32 @@ export function createFakeSupabase(db, opts = {}) {
         if (!email.includes('@')) return { data: { user: null, session: null }, error: { message: 'Unable to validate email address: invalid format', status: 400 } };
         if (!password || password.length < 6) return { data: { user: null, session: null }, error: { message: 'Password should be at least 6 characters.', status: 422 } };
         const exists = await db.query('select id from auth.users where email = $1', [email]);
-        if (exists.rows.length) return { data: { user: null, session: null }, error: { message: 'User already registered', status: 422 } };
+        if (exists.rows.length) {
+          // Like Supabase: with email confirmation on, a repeat sign-up "succeeds" with a user that has no identities.
+          if (confirmEmail) return { data: { user: { id: crypto.randomUUID(), email, identities: [], user_metadata: {} }, session: null }, error: null };
+          return { data: { user: null, session: null }, error: { message: 'User already registered', status: 422 } };
+        }
         const meta = (options && options.data) || {};
-        const r = await db.query(`insert into auth.users (email, encrypted_password, raw_user_meta_data, email_confirmed_at) values ($1, $2, $3::jsonb, now()) returning id, email`, [email, password, JSON.stringify(meta)]);
-        const user = { id: r.rows[0].id, email, user_metadata: meta };
+        const r = await db.query(`insert into auth.users (email, encrypted_password, raw_user_meta_data, email_confirmed_at) values ($1, $2, $3::jsonb, case when $4 then null else now() end) returning id, email`, [email, password, JSON.stringify(meta), confirmEmail]);
+        const user = { id: r.rows[0].id, email, user_metadata: meta, identities: [{ provider: 'email' }] };
+        if (confirmEmail) return { data: { user, session: null }, error: null };
         session = { access_token: 'fake-' + user.id, token_type: 'bearer', user };
+        saveSession();
         emit('SIGNED_IN');
         return { data: { user, session }, error: null };
       },
       async signInWithPassword({ email, password }) {
         email = String(email || '').trim().toLowerCase();
-        const r = await db.query('select id, email, encrypted_password, raw_user_meta_data from auth.users where email = $1', [email]);
+        const r = await db.query('select id, email, encrypted_password, raw_user_meta_data, email_confirmed_at from auth.users where email = $1', [email]);
         if (!r.rows.length || r.rows[0].encrypted_password !== password) return { data: { user: null, session: null }, error: { message: 'Invalid login credentials', status: 400 } };
+        if (!r.rows[0].email_confirmed_at) return { data: { user: null, session: null }, error: { message: 'Email not confirmed', status: 400 } };
         const user = { id: r.rows[0].id, email, user_metadata: r.rows[0].raw_user_meta_data || {} };
         session = { access_token: 'fake-' + user.id, token_type: 'bearer', user };
+        saveSession();
         emit('SIGNED_IN');
         return { data: { user, session }, error: null };
       },
-      async signOut() { session = null; emit('SIGNED_OUT'); return { error: null }; },
+      async signOut() { session = null; saveSession(); emit('SIGNED_OUT'); return { error: null }; },
       async getSession() { return { data: { session }, error: null }; },
       async getUser() { return { data: { user: session ? session.user : null }, error: null }; },
       onAuthStateChange(cb) {
@@ -218,7 +265,22 @@ export function createFakeSupabase(db, opts = {}) {
         return { data: { user: session.user }, error: null };
       },
     },
+    // ---------- Realtime: postgres_changes, delivered only if this user may read the row (as Supabase does) ----------
+    channel(name) {
+      const ch = {
+        name, bindings: [], joined: false,
+        on(type, filter, cb) { if (type === 'postgres_changes') ch.bindings.push({ filter: filter || {}, cb }); return ch; },
+        subscribe(cb) {
+          listen().then(() => { ch.joined = true; channels.add(ch); if (cb) cb('SUBSCRIBED'); }, (e) => { if (cb) cb('CHANNEL_ERROR', e); });
+          return ch;
+        },
+        unsubscribe() { ch.joined = false; channels.delete(ch); return Promise.resolve('ok'); },
+      };
+      return ch;
+    },
+    removeChannel(ch) { return ch && ch.unsubscribe ? ch.unsubscribe() : Promise.resolve('ok'); },
     // test helpers
+    __setConfirmEmail(on) { confirmEmail = !!on; },
     __db: db,
     __session: () => session,
   };

@@ -4,7 +4,7 @@
   "private": true,
   "description": "CareOps tests: database rules and functions, ops sync, the matching engine, and browser end-to-end flows.",
   "scripts": {
-    "test": "node engine.test.js && node backend.test.mjs && node integration.test.mjs",
+    "test": "node engine.test.js && node backend.test.mjs && node integration.test.mjs && node live.test.mjs",
     "test:e2e": "node e2e/run.mjs",
     "test:all": "npm test && npm run test:e2e"
   },

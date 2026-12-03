@@ -29,8 +29,8 @@ async function booking(t, o) {
   const start = new Date(o.start), end = new Date(o.start + (o.hours || 3) * HOUR);
   const r = await t.one(
     `insert into public.bookings (family_id, child_ids, area_id, start_at, end_at, hours, care_type, status, cg_id, assigned_at, price, notes, channel)
-     values ($1, $2, $3, $4, $5, $6, 'toddler', $7, $8, case when $8::text is null then null else now() end, $9, $10, 'whatsapp') returning id`,
-    [o.familyId, [o.childId], o.area || 'hsr', start, end, o.hours || 3, o.status || 'unassigned', o.cgId || null, o.price || 899, o.notes || '']);
+     values ($1, $2, $3, $4, $5, $6, 'toddler', $7, $8, case when $8::text is null then null else now() end, $9, $10, $11) returning id`,
+    [o.familyId, [o.childId], o.area || 'hsr', start, end, o.hours || 3, o.status || 'unassigned', o.cgId || null, o.price || 899, o.notes || '', o.channel || 'whatsapp']);
   return r.id;
 }
 const refreshParent = () => SN().parentApp.refresh(true, false);
@@ -96,10 +96,9 @@ export const SCENARIOS = {
         c.bookingId = b.id;
         await t.shot('parent-5-requested');
       }],
-      ['sees the caregiver and visit code once the team assigns', async (t, c) => {
+      ['sees the caregiver and visit code as soon as the team assigns (live update)', async (t, c) => {
         c.cgId = await caregiver(t, { name: 'Lakshmi Gowda' });
         await t.q(`update public.bookings set status = 'assigned', cg_id = $2, assigned_at = now() where id = $1`, [c.bookingId, c.cgId]);
-        await refreshParent();
         await t.see('Lakshmi is confirmed');
         const { visit_code: code } = await t.one('select visit_code from public.bookings where id = $1', [c.bookingId]);
         await t.see(code);
@@ -108,15 +107,12 @@ export const SCENARIOS = {
       }],
       ['follows the visit to the end and reads the summary', async (t, c) => {
         await t.q(`update public.bookings set status = 'en_route', en_route_at = now(), eta = now() + interval '20 minutes' where id = $1`, [c.bookingId]);
-        await refreshParent();
         await t.see('Lakshmi is on the way');
         await t.q(`update public.bookings set status = 'checked_in', check_in_at = now() where id = $1`, [c.bookingId]);
-        await refreshParent();
         await t.see('Lakshmi is with Aarav');
         await t.gone('Your visit code');
         await t.q(`update public.bookings set status = 'completed', completed_at = now(), payout = 405,
                    checklist = '{"fed": true, "nap": true, "diaper": false, "activities": ["Story time"], "note": "Lovely afternoon"}'::jsonb where id = $1`, [c.bookingId]);
-        await refreshParent();
         await t.see('Visit summary');
         await t.see('Lovely afternoon');
       }],
@@ -163,7 +159,6 @@ export const SCENARIOS = {
         const tk = await t.one('select * from public.tickets where family_id = $1', [c.familyId]);
         t.eq(tk.from_role, 'parent', 'ticket from the parent');
         await t.q(`update public.tickets set messages = messages || jsonb_build_array(jsonb_build_object('from', 'ops', 'text', 'Sent to your email!', 'at', (extract(epoch from now()) * 1000)::bigint)) where id = $1`, [tk.id]);
-        await refreshParent();
         await t.see('Sent to your email!');
         await t.shot('parent-9-thread');
         await t.fill('#p-reply-text', 'Got it, thanks!');
@@ -369,7 +364,6 @@ export const SCENARIOS = {
         await t.see(inr(expected));
         await t.see('No payouts yet');
         await t.q(`insert into public.payouts (cg_id, week_start, amount, visits, ref) values ($1, $2, 1250, 3, 'UPI-123')`, [c.cgId, new Date(ws - 7 * DAY)]);
-        await refreshCaregiver();
         await t.see('UPI-123');
         await t.see(inr(1250));
         await t.shot('caregiver-6-earnings');
@@ -385,8 +379,14 @@ export const SCENARIOS = {
         t.eq((await t.one(`select count(*)::int n from public.tickets where from_role = 'caregiver'`)).n, 1, 'ticket saved');
         await t.shot('caregiver-7-thread');
       }],
+      ['a visit the team assigns appears by itself', async (t, c) => {
+        await t.click('[data-act="c-tab"][data-k="week"]');
+        const fam = await family(t, { name: 'Rahul Menon', child: 'Rohan', area: 'hsr' });
+        await booking(t, { familyId: fam.id, childId: fam.childId, start: SN().util.atHour(SN().util.addDays(Date.now(), 1), 11), hours: 3, cgId: c.cgId, status: 'assigned' });
+        await t.see('Rohan', 4000);
+      }],
       ['shows training and profile', async (t) => {
-        await t.click('[data-act="c-back"]');
+        await t.click('[data-act="c-tab"][data-k="more"]');
         await t.click('[data-act="c-training"]');
         await t.see('48 / 48 h');
         await t.shot('caregiver-8-training');
@@ -468,10 +468,10 @@ export const SCENARIOS = {
         await t.shot('ops-4-booking');
         await t.click('.ov [data-act="close"]');
       }],
-      ['sees a parent-app request arrive', async (t, c) => {
+      ['sees a parent-app request the moment it is made', async (t, c) => {
         const childId = (await t.one('select children from public.families where id = $1', [c.familyId])).children[0].id;
-        await booking(t, { familyId: c.familyId, childId, start: Date.now() + 2 * DAY, hours: 6 });
-        await SN().sync.poll();
+        await booking(t, { familyId: c.familyId, childId, start: Date.now() + 2 * DAY, hours: 6, channel: 'app' });
+        await t.see('New request · Priya S.', 4000); // live update + alert, no refresh needed
         t.eq(SN().store.state.bookings.length, 2, 'new request loaded');
       }],
       ['invites a teammate', async (t) => {
@@ -525,6 +525,114 @@ export const SCENARIOS = {
       }],
     ],
   },
+
+  // ---------------------------------------------------------------- sign-up with an email that already has an account
+  'parent-duplicate-email': {
+    async setup(t) {
+      await t.user('taken@e2e.test', { name: 'Existing Parent' });
+      return { client: t.client() };
+    },
+    steps: [
+      ['refuses a second account for the same email', async (t) => {
+        await t.click('[data-act="auth-mode"][data-m="signup"]');
+        await t.fill('#au-name', 'Someone Else');
+        await t.fill('#au-email', '  Taken@E2E.test ');
+        await t.fill('#au-password', 'another-pass-1');
+        await t.submit('form[data-form="auth-signup"]');
+        await t.see('already has an account');
+        t.eq((await t.one(`select count(*)::int n from auth.users where lower(email) = 'taken@e2e.test'`)).n, 1, 'still one account');
+        await t.shot('parent-13-duplicate-email');
+      }],
+      ['also when "Confirm email" is switched on', async (t, c) => {
+        c.client.__setConfirmEmail(true);
+        await t.submit('form[data-form="auth-signup"]');
+        await t.see('already has an account');
+      }],
+      ['a new email must be confirmed before signing in', async (t) => {
+        await t.fill('#au-email', 'fresh@e2e.test');
+        await t.submit('form[data-form="auth-signup"]');
+        await t.see('Check your email');
+        await t.click('[data-act="auth-mode"][data-m="signin"]');
+        await t.fill('#au-email', 'fresh@e2e.test');
+        await t.fill('#au-password', 'another-pass-1');
+        await t.submit('form[data-form="auth-signin"]');
+        await t.see('confirm your email');
+      }],
+    ],
+  },
+
+  // ---------------------------------------------------------------- reloading a page keeps you signed in and in place
+  'parent-reload': {
+    persist: true,
+    async setup(t) {
+      const client = await t.user('reload@e2e.test', { app: true, name: 'Kiara Parent' });
+      const fam = await family(t, { name: 'Kiara Parent', child: 'Kiara' });
+      await t.q('update public.families set user_id = $2 where id = $1', [fam.id, client.__session().user.id]);
+      const cgId = await caregiver(t, { name: 'Kavya Reddy' });
+      const bookingId = await booking(t, { familyId: fam.id, childId: fam.childId, start: Date.now() + 26 * HOUR, hours: 3, cgId, status: 'assigned' });
+      return { bookingId };
+    },
+    steps: [
+      ['opens a booking', async (t, c) => {
+        await t.see('Need a hand today?');
+        await t.click('[data-act="p-track"][data-id="' + c.bookingId + '"]');
+        await t.see('Your visit code');
+        t.eq(location.hash, '#/track/' + c.bookingId, 'the screen has its own address');
+      }],
+      ['reloads the page', async (t, c) => { await t.reload(c); }],
+      ['comes back signed in, on the same screen', async (t, c) => {
+        await t.see('Your visit code');
+        t.eq(location.hash, '#/track/' + c.bookingId, 'address kept');
+      }],
+      ['the Back button returns to the previous screen', async (t) => {
+        history.back();
+        await t.see('Need a hand today?');
+      }],
+    ],
+  },
+  'caregiver-reload': {
+    persist: true,
+    async setup(t) {
+      const client = await t.user('reload-cg@e2e.test', { app: true, name: 'Divya Nair' });
+      const cgId = await caregiver(t, { name: 'Divya Nair' });
+      await t.q('update public.caregivers set user_id = $2 where id = $1', [cgId, client.__session().user.id]);
+      return { cgId };
+    },
+    steps: [
+      ['opens Earnings in Kannada', async (t) => {
+        await t.see(/No more visits today|Day off/);
+        await t.click('[data-act="c-tab"][data-k="earn"]');
+        await t.click('[data-act="c-lang"][data-v="kn"]');
+        await t.see('ಈ ವಾರ');
+        t.eq(location.hash, '#/earnings', 'the tab has its own address');
+      }],
+      ['reloads the page', async (t, c) => { await t.reload(c); }],
+      ['comes back signed in, on Earnings, still in Kannada', async (t) => {
+        await t.see('ಈ ವಾರ');
+        t.eq(location.hash, '#/earnings', 'address kept');
+      }],
+    ],
+  },
+  'ops-reload': {
+    persist: true,
+    async setup(t) { await t.user('admin-reload@e2e.test', { app: true, role: 'admin' }); return {}; },
+    steps: [
+      ['opens Dispatch and adds a caregiver', async (t) => {
+        await t.see('Control tower');
+        location.hash = '#/dispatch';
+        await t.see('Dispatch');
+        const r = SN().store.actions.addCaregiver({ name: 'Rekha Patil', area: 'hsr', phone: '+91 90000 33333', skills: ['toddler', 'school'] });
+        t.expect(r.cg, 'caregiver added ' + (r.error || ''));
+        await flushOps();
+      }],
+      ['reloads the page', async (t, c) => { await t.reload(c); }],
+      ['comes back signed in, on Dispatch, with the data', async (t) => {
+        await t.see('Dispatch');
+        t.eq(location.hash, '#/dispatch', 'route kept');
+        t.eq(SN().store.state.caregivers.length, 1, 'data loaded again');
+      }],
+    ],
+  },
 };
 
 // Which page each scenario opens and how big the window is.
@@ -536,4 +644,8 @@ export const PAGES = {
   caregiver: { page: 'caregiver/index.html', mobile: true },
   ops: { page: 'ops/index.html', mobile: false },
   'ops-invite': { page: 'ops/index.html', mobile: false },
+  'parent-duplicate-email': { page: 'parent/index.html', mobile: true },
+  'parent-reload': { page: 'parent/index.html', mobile: true },
+  'caregiver-reload': { page: 'caregiver/index.html', mobile: true },
+  'ops-reload': { page: 'ops/index.html', mobile: false },
 };

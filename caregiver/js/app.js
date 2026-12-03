@@ -120,7 +120,40 @@
   const visit = (id) => visits().find((v) => v.id === id) || null;
   const supportTel = () => { const p = C.data && C.data.supportPhone; return p ? 'tel:' + String(p).replace(/[^\d+]/g, '') : ''; };
   const callBtn = (cls) => (supportTel() ? '<a class="ph-btn ' + (cls || 'line') + '" href="' + esc(supportTel()) + '">' + UI.icon('call', 16) + esc(t().call) + '</a>' : '');
-  const go = (screen) => { C.screen = screen; C.sheet = null; G.scrollTo(0, 0); render(); };
+  // ---------- navigation: every screen has its own address (#/earnings, #/thread/TK-…), so reload and Back work ----------
+  const TABS = { today: '', week: 'schedule', earn: 'earnings', more: 'more' };
+  const AUTH_HASH = /(access_token|error_description|type)=/;
+  function routeFromHash() {
+    const h = (G.location.hash || '').replace(/^#\/?/, '');
+    if (AUTH_HASH.test(h)) return { tab: 'today', screen: null };
+    const [a, b] = h.split('/').map((x) => { try { return decodeURIComponent(x); } catch (e) { return x; } });
+    if (a === 'schedule') return { tab: 'week', screen: null };
+    if (a === 'earnings') return { tab: 'earn', screen: null };
+    if (a === 'more') return { tab: 'more', screen: null };
+    if (a === 'training' || a === 'profile' || a === 'new-message') return { tab: 'more', screen: { type: a === 'new-message' ? 'newmsg' : a } };
+    if (a === 'thread' && b) return { tab: 'more', screen: { type: 'thread', id: b } };
+    return { tab: 'today', screen: null };
+  }
+  function hashFor(tab, sc) {
+    if (!sc) return '#/' + (TABS[tab] || '');
+    if (sc.type === 'thread') return '#/thread/' + encodeURIComponent(sc.id);
+    if (sc.type === 'newmsg') return '#/new-message';
+    return '#/' + sc.type;
+  }
+  function applyRoute(r) { C.tab = r.tab; C.screen = r.screen; C.sheet = null; }
+  function navigate(tab, screen, o) {
+    const hash = hashFor(tab, screen);
+    if (G.location.hash !== hash) G.history[o && o.replace ? 'replaceState' : 'pushState']({ careops: true }, '', hash);
+    applyRoute(routeFromHash());
+    G.scrollTo(0, 0);
+    render();
+  }
+  function goBack() {
+    if (G.history.state && G.history.state.careops) G.history.back();
+    else navigate(C.tab, null, { replace: true });
+  }
+  const go = (screen) => navigate(screen ? 'more' : C.tab, screen);
+  G.addEventListener('popstate', () => { if (C.phase === 'ready') { applyRoute(routeFromHash()); render(); } });
   const saveLog = () => {
     const keep = {};
     for (const v of visits()) if (C.log[v.id] && v.status !== 'completed') keep[v.id] = C.log[v.id];
@@ -364,14 +397,15 @@
 
   // ---------- actions ----------
   UI.act({
-    'c-tab'(el) { C.tab = el.dataset.k; C.screen = null; G.scrollTo(0, 0); render(); },
-    'c-back'() { go(null); },
+    'c-tab'(el) { navigate(el.dataset.k, null); },
+    'c-back'() { goBack(); },
     'c-retry'() { start(); },
     'c-lang'(el) { C.lang = T[el.dataset.v] ? el.dataset.v : 'en'; ls.set(LANG_KEY, C.lang); render(); },
     async 'c-signout'() {
       stopPolling();
       await B.auth.signOut();
       Object.assign(C, { data: null, phase: 'auth', tab: 'today', screen: null, sheet: null, note: '', log: {} });
+      G.history.replaceState(null, '', '#/');
       ls.set(LOG_KEY, {});
       AU.mode = 'signin';
       render();
@@ -438,13 +472,28 @@
       catch (e) { UI.formError(form, e.message); }
     },
     async 'c-newmsg'(form, fd) {
-      try { const r = await API.send(null, fd.get('subject'), fd.get('text'), null); await refresh(); go({ type: 'thread', id: r.id }); }
+      try { const r = await API.send(null, fd.get('subject'), fd.get('text'), null); await refresh(true, false); navigate('more', { type: 'thread', id: r.id }, { replace: true }); }
       catch (e) { UI.formError(form, e.message); }
     },
   });
 
+  // ---------- live updates ----------
+  // The database bumps this account's "signal" row whenever its visits, pay or messages change; Realtime pushes
+  // it here and we fetch fresh data at once (a new visit, a change of address, a reply from the team).
+  function startLive(uid) {
+    if (C.live) C.live.stop();
+    C.live = B.live('caregiver-' + uid, [{ table: 'app_signals', filter: 'user_id=eq.' + uid }],
+      () => { clearTimeout(C.liveT); C.liveT = setTimeout(() => refresh(true), 120); },
+      (status) => { if (status === 'SUBSCRIBED') refresh(true); });
+  }
+  function schedulePoll() {
+    clearTimeout(C.timer);
+    const every = C.live && C.live.status === 'SUBSCRIBED' ? 30000 : 15000;
+    C.timer = setTimeout(async () => { if (!G.document.hidden && (C.phase === 'ready' || C.phase === 'link')) await refresh(true); schedulePoll(); }, every);
+  }
+
   // ---------- start-up ----------
-  function stopPolling() { if (C.timer) clearInterval(C.timer); C.timer = null; }
+  function stopPolling() { clearTimeout(C.timer); C.timer = null; if (C.live) { C.live.stop(); C.live = null; } }
   async function start() {
     stopPolling();
     C.phase = 'loading';
@@ -453,8 +502,10 @@
       const session = await B.auth.session();
       if (B.recovery) { B.recovery = false; if (session) { AU.mode = 'newpass'; C.phase = 'auth'; render(); return; } }
       if (!session) { C.phase = 'auth'; render(); return; }
+      applyRoute(routeFromHash());
       await refresh();
-      C.timer = setInterval(() => { if (!G.document.hidden && (C.phase === 'ready' || C.phase === 'link')) refresh(true); }, 15000);
+      startLive(session.user.id);
+      schedulePoll();
       G.dispatchEvent(new G.CustomEvent('careops:ready', { detail: { app: 'caregiver' } }));
     } catch (e) { C.phase = 'error'; C.error = e.message; render(); }
   }

@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://*.supabase.co https://*.supabase.in http://localhost:54321 http://127.0.0.1:54321; base-uri 'self'; form-action 'none'; object-src 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://*.supabase.co wss://*.supabase.co https://*.supabase.in wss://*.supabase.in http://localhost:54321 ws://localhost:54321 http://127.0.0.1:54321 ws://127.0.0.1:54321; base-uri 'self'; form-action 'none'; object-src 'none'">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="CareOps: an operations console, a parent app and a caregiver app for on-demand home childcare.">
   <title>CareOps</title>
@@ -33,7 +33,7 @@
         <span class="btn">Open the caregiver app</span>
       </a>
     </div>
-    <p class="muted small home-foot">Setting up? Follow the steps in the project README: create a free Supabase project, run the database migration, then add your project URL and anon key to <code>shared/config.js</code>.</p>
+    <p class="muted small home-foot">Setting up your own copy? Follow the <a href="https://github.com/Utsav16/Careops#readme">setup guide on GitHub</a>: create a free Supabase project, run the two database files, then add your project URL and publishable key to <code>shared/config.js</code>.</p>
   </main>
   <script src="shared/config.js"></script>
   <script src="shared/vendor/supabase.js"></script>

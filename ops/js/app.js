@@ -25,7 +25,7 @@
   UI.appUrl = (path) => new URL('../' + path + '/', G.location.href).href;
 
   // phase: connect | auth | noaccess | loading | ready | error
-  const app = { phase: 'loading', error: '', pollTimer: null };
+  const app = { phase: 'loading', error: '', pollTimer: null, live: null };
 
   function parseRoute() {
     const h = (G.location.hash || '').replace(/^#\/?/, '');
@@ -55,9 +55,11 @@
   const brandHtml = () => (Store.state && Store.state.settings.brandName) || 'CareOps';
   function syncPill() {
     const st = Sync.status;
-    const label = st === 'saving' ? 'Saving…' : st === 'offline' ? 'Offline · retrying' : st === 'error' ? 'Sync problem' : 'Live';
+    const live = app.live && app.live.status === 'SUBSCRIBED';
+    const label = st === 'saving' ? 'Saving…' : st === 'offline' ? 'Offline · retrying' : st === 'error' ? 'Sync problem' : live ? 'Live' : 'Synced';
     const tone = st === 'saving' ? 'info' : st === 'offline' || st === 'error' ? 'critical' : 'good';
-    return '<span class="pill t-' + tone + '" id="sync-pill" title="' + esc(Sync.error || (Sync.lastOk ? 'Last synced ' + U.fmtTime(Sync.lastOk) : '')) + '"><span class="dot"></span>' + esc(label) + '</span>';
+    const tip = Sync.error || (live ? 'Live updates on · ' : 'Refreshing every few seconds · ') + (Sync.lastOk ? 'last synced ' + U.fmtTime(Sync.lastOk) : '');
+    return '<span class="pill t-' + tone + '" id="sync-pill" title="' + esc(tip) + '"><span class="dot"></span>' + esc(label) + '</span>';
   }
   function topbar(view, now) {
     const title = typeof view.title === 'function' ? view.title() : view.title;
@@ -180,8 +182,58 @@
     appRoot.innerHTML = html;
   }
 
+  // ---------- live updates ----------
+  // Realtime tells us the moment a row changes (a parent books, a caregiver checks in, a teammate edits);
+  // we then fetch just that table. A slower safety poll covers dropped connections.
+  const pending = new Set();
+  let liveTimer = null;
+  function onLiveChange(p) {
+    pending.add(p.table);
+    clearTimeout(liveTimer);
+    liveTimer = setTimeout(flushLive, 150);
+  }
+  async function flushLive() {
+    if (app.phase !== 'ready' || !pending.size) return;
+    if (Sync.busy()) { liveTimer = setTimeout(flushLive, 400); return; }
+    const tables = Array.from(pending);
+    pending.clear();
+    await pollNow({ tables });
+  }
+  // Poll, then point out new parent requests and new messages so nobody has to watch the board.
+  async function pollNow(o) {
+    const s = Store.state;
+    if (!s) return false;
+    const knownBookings = new Set(s.bookings.map((b) => b.id));
+    const knownMessages = new Map(s.tickets.map((t) => [t.id, t.messages.length]));
+    const changed = await Sync.poll(o);
+    if (!changed) return false;
+    const now = Store.now();
+    for (const b of Store.state.bookings) {
+      if (knownBookings.has(b.id) || b.channel !== 'app' || b.status !== 'unassigned') continue;
+      UI.toast('New request · ' + UI.famShort(b.familyId) + ' · ' + UI.when(b, now), 'ok', { ms: 9000, action: { label: 'Open', fn: () => UI.open('booking', { id: b.id }) } });
+    }
+    for (const t of Store.state.tickets) {
+      const n = knownMessages.get(t.id), last = t.messages[t.messages.length - 1];
+      if (!last || last.from === 'ops' || (n != null && t.messages.length <= n)) continue;
+      UI.toast('New message · ' + (t.fromName || 'Support') + ': ' + String(last.text).slice(0, 60), 'ok', { ms: 9000, action: { label: 'Open', fn: () => { G.location.hash = '#/support/' + t.id; } } });
+    }
+    return true;
+  }
+  function schedulePoll() {
+    clearTimeout(app.pollTimer);
+    const every = app.live && app.live.status === 'SUBSCRIBED' ? 30000 : 8000;
+    app.pollTimer = setTimeout(async () => { if (!G.document.hidden && app.phase === 'ready') await pollNow(); schedulePoll(); }, every);
+  }
+  function startLive() {
+    if (app.live) app.live.stop();
+    app.live = B.live('ops-live', [{}], onLiveChange, (status) => {
+      updateChrome();
+      if (status === 'SUBSCRIBED') pollNow(); // catch anything that changed while connecting
+    });
+  }
+
   // ---------- start-up ----------
-  function stopPolling() { if (app.pollTimer) clearInterval(app.pollTimer); app.pollTimer = null; }
+  function stopPolling() { clearTimeout(app.pollTimer); app.pollTimer = null; if (app.live) { app.live.stop(); app.live = null; } }
   async function start() {
     stopPolling();
     app.phase = 'loading';
@@ -200,7 +252,8 @@
       render();
       const open = new URLSearchParams(G.location.search).get('open');
       if (open && E.booking(Store.state, open)) UI.open('booking', { id: open });
-      app.pollTimer = setInterval(() => { if (!G.document.hidden) Sync.poll(); }, 8000);
+      startLive();
+      schedulePoll();
       G.dispatchEvent(new G.CustomEvent('careops:ready', { detail: { app: 'ops' } }));
     } catch (e) {
       app.phase = 'error';
@@ -232,7 +285,7 @@
       const c = G.document.querySelector('.content');
       if (c) c.scrollTop = 0;
     });
-    G.addEventListener('focus', () => { if (app.phase === 'ready') Sync.poll(); });
+    G.addEventListener('focus', () => { if (app.phase === 'ready') pollNow(); });
     G.addEventListener('beforeunload', (e) => { if (app.phase === 'ready' && (Sync.status === 'saving' || Sync.hasLocalChanges())) { e.preventDefault(); e.returnValue = ''; } });
     setInterval(updateChrome, 15000);
     setInterval(() => { if (app.phase === 'ready') render({ soft: true }); }, 30000);

@@ -3,6 +3,7 @@
 // The browser is driven over a pipe (--remote-debugging-pipe), so no network port is opened.
 // Screenshots and DOM snapshots go to tests/e2e/out/.  Options:
 //   --only=<scenario>   run one scenario        --firefox   also render the snapshots in Firefox
+//   --docs              regenerate the README screenshots in docs/screenshots/ (fictional data, no tests)
 //   CAREOPS_BROWSER=<path to chrome/edge>       CAREOPS_FIREFOX=<path to firefox>
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -10,6 +11,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { PAGES } from './scenarios.mjs';
+import { DOCS_PAGES } from './docs-scenarios.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '..', '..');
@@ -17,6 +19,8 @@ const OUT = path.join(here, 'out');
 const args = process.argv.slice(2);
 const only = (args.find((a) => a.startsWith('--only=')) || '').slice(7);
 const withFirefox = args.includes('--firefox');
+const docsMode = args.includes('--docs');
+const DOCS_OUT = path.join(root, 'docs', 'screenshots');
 const fileUrl = (rel) => pathToFileURL(path.join(root, rel)).href;
 
 function findBrowser() {
@@ -82,17 +86,23 @@ class Browser {
       setTimeout(() => { if (this.pending.has(id)) { this.pending.delete(id); reject(new Error(method + ': no reply (browser stderr: ' + this.stderr.slice(-300) + ')')); } }, 30000);
     });
   }
-  async page({ width, height, mobile, bypassCSP }) {
+  async page({ width, height, mobile, bypassCSP, scale }) {
     const { targetId } = await this.send('Target.createTarget', { url: 'about:blank' });
     const { sessionId } = await this.send('Target.attachToTarget', { targetId, flatten: true });
     const S = (m, p) => this.send(m, p, sessionId);
     await S('Page.enable');
     await S('Runtime.enable');
-    await S('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: !!mobile });
+    await S('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: scale || 1, mobile: !!mobile });
     await S('Emulation.setTimezoneOverride', { timezoneId: 'Asia/Kolkata' });
     if (bypassCSP) await S('Page.setBypassCSP', { enabled: true });
-    const page = { targetId, sessionId, S, events: [], size: { width, height, mobile: !!mobile }, close: () => this.send('Target.closeTarget', { targetId }) };
-    const fn = (m) => { if (m.sessionId === sessionId) page.events.push(m); if (page.onEvent && m.sessionId === sessionId) page.onEvent(m); };
+    const page = { targetId, sessionId, S, events: [], size: { width, height, mobile: !!mobile, scale: scale || 1 }, close: () => this.send('Target.closeTarget', { targetId }) };
+    const fn = (m) => {
+      if (m.sessionId !== sessionId) return;
+      // "Leave site?" prompts (unsaved changes) would block a reload in a test, so accept them.
+      if (m.method === 'Page.javascriptDialogOpening') S('Page.handleJavaScriptDialog', { accept: true }).catch(() => {});
+      page.events.push(m);
+      if (page.onEvent) page.onEvent(m);
+    };
     this.listeners.add(fn);
     page.detach = () => this.listeners.delete(fn);
     return page;
@@ -106,17 +116,23 @@ class Browser {
 
 // ---------- screenshots and DOM snapshots ----------
 // Full-page screenshot: grow the viewport to the page height so fixed bars sit at the bottom, then restore it.
-async function screenshot(page, name) {
-  const m = await page.S('Page.getLayoutMetrics');
-  const size = m.cssContentSize || m.contentSize;
-  const height = Math.min(Math.max(Math.ceil(size.height), page.size.height), 4000);
+async function screenshot(page, name, o) {
+  o = o || {};
+  const dir = o.dir === 'docs' ? DOCS_OUT : OUT;
+  const dpr = page.size.scale;
+  let height = page.size.height;
+  if (o.full !== false) {
+    const m = await page.S('Page.getLayoutMetrics');
+    const size = m.cssContentSize || m.contentSize;
+    height = Math.min(Math.max(Math.ceil(size.height), page.size.height), 4000);
+  }
   if (height > page.size.height) {
-    await page.S('Emulation.setDeviceMetricsOverride', { width: page.size.width, height, deviceScaleFactor: 1, mobile: page.size.mobile });
+    await page.S('Emulation.setDeviceMetricsOverride', { width: page.size.width, height, deviceScaleFactor: dpr, mobile: page.size.mobile });
     await new Promise((r) => setTimeout(r, 150));
   }
   const { data } = await page.S('Page.captureScreenshot', { format: 'png' });
-  if (height > page.size.height) await page.S('Emulation.setDeviceMetricsOverride', { width: page.size.width, height: page.size.height, deviceScaleFactor: 1, mobile: page.size.mobile });
-  fs.writeFileSync(path.join(OUT, name + '.png'), Buffer.from(data, 'base64'));
+  if (height > page.size.height) await page.S('Emulation.setDeviceMetricsOverride', { width: page.size.width, height: page.size.height, deviceScaleFactor: dpr, mobile: page.size.mobile });
+  fs.writeFileSync(path.join(dir, name + '.png'), Buffer.from(data, 'base64'));
 }
 async function snapshot(page, name, pageRel) {
   const { result } = await page.S('Runtime.evaluate', { expression: 'document.documentElement.outerHTML', returnByValue: true });
@@ -129,9 +145,9 @@ async function snapshot(page, name, pageRel) {
 }
 
 // ---------- one scenario ----------
-async function runScenario(browser, name) {
-  const spec = PAGES[name];
-  const page = await browser.page({ width: spec.mobile ? 412 : 1440, height: spec.mobile ? 900 : 900, mobile: spec.mobile, bypassCSP: true });
+async function runScenario(browser, name, pages) {
+  const spec = pages[name];
+  const page = await browser.page({ width: spec.width || (spec.mobile ? 412 : 1440), height: spec.height || 900, mobile: spec.mobile, bypassCSP: true, scale: spec.scale });
   await page.S('Runtime.addBinding', { name: '__e2eSend' });
   const errors = [];
   const shots = [];
@@ -145,7 +161,10 @@ async function runScenario(browser, name) {
       } else if (m.method === 'Runtime.bindingCalled' && m.params.name === '__e2eSend') {
         const msg = JSON.parse(m.params.payload);
         if (msg.type === 'shot') {
-          try { await screenshot(page, msg.name); await snapshot(page, msg.name, spec.page); shots.push(msg.name); }
+          try {
+            await screenshot(page, msg.name, msg);
+            if (msg.dir !== 'docs') { await snapshot(page, msg.name, spec.page); shots.push(msg.name); }
+          }
           catch (e) { errors.push('screenshot ' + msg.name + ': ' + e.message); }
           await page.S('Runtime.evaluate', { expression: 'window.__e2eAck && window.__e2eAck()' });
         } else if (msg.type === 'done') resolve(msg.results);
@@ -221,13 +240,18 @@ if (!fs.existsSync(path.join(here, '..', 'node_modules', '@electric-sql', 'pglit
 }
 fs.rmSync(OUT, { recursive: true, force: true });
 fs.mkdirSync(OUT, { recursive: true });
-console.log('\nBrowser end-to-end tests (' + path.basename(exe) + ')');
+if (docsMode) {
+  fs.mkdirSync(DOCS_OUT, { recursive: true });
+  for (const f of fs.readdirSync(DOCS_OUT)) if (f.endsWith('.png')) fs.rmSync(path.join(DOCS_OUT, f));
+}
+console.log('\n' + (docsMode ? 'README screenshots' : 'Browser end-to-end tests') + ' (' + path.basename(exe) + ')');
 const browser = new Browser(exe);
 const all = [];
 try {
   await browser.send('Browser.getVersion');
-  if (!only) for (const item of STATIC) all.push(await runStatic(browser, item));
-  for (const name of Object.keys(PAGES)) if (!only || only === name) all.push(await runScenario(browser, name));
+  const pages = docsMode ? DOCS_PAGES : PAGES;
+  if (!only && !docsMode) for (const item of STATIC) all.push(await runStatic(browser, item));
+  for (const name of Object.keys(pages)) if (!only || only === name) all.push(await runScenario(browser, name, pages));
 } finally {
   await browser.close();
 }

@@ -221,13 +221,17 @@
   };
   Sync.flush = async () => { while (pushing) await pushing; };
 
-  Sync.poll = async function () {
+  Sync.busy = () => !!pushing || polling;
+  // Fetch rows changed elsewhere. o.tables limits it to those tables (live updates say which table changed).
+  Sync.poll = async function (o) {
     if (!Store.state || pushing || polling) return false;
     if (Sync.hasLocalChanges()) { Sync.schedulePush(); return false; }
+    const only = o && o.tables ? new Set(o.tables) : null;
+    const want = (table) => !only || only.has(table);
     polling = true;
     let changed = false;
     try {
-      const sRow = await q(db().from('settings').select('version, data').eq('id', 1).maybeSingle());
+      const sRow = want('settings') ? await q(db().from('settings').select('version, data').eq('id', 1).maybeSingle()) : null;
       if (sRow && sRow.version > settingsSnap.version) {
         Store.state.settings = Object.assign({}, DEFAULT_SETTINGS, sRow.data);
         settingsSnap = { json: canon(sRow.data), version: sRow.version };
@@ -235,6 +239,7 @@
       }
       for (const key of ORDER) {
         const spec = SPECS[key], s = snap[key];
+        if (!want(spec.table)) continue;
         const since = lastSeen[key] ? new Date(Date.parse(lastSeen[key]) - 3000).toISOString() : '1970-01-01T00:00:00Z';
         const rows = await q(db().from(spec.table).select('*').gt('updated_at', since).order('updated_at').limit(1000));
         lastSeen[key] = maxTs(rows, lastSeen[key]);
@@ -252,7 +257,7 @@
           changed = true;
         }
       }
-      for (const key of ORDER.filter((k) => SPECS[k].deletable)) {
+      for (const key of ORDER.filter((k) => SPECS[k].deletable && want(SPECS[k].table))) {
         const ids = new Set((await q(db().from(SPECS[key].table).select('id'))).map((r) => r.id));
         const list = Store.state[key];
         for (let i = list.length - 1; i >= 0; i--) {

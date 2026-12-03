@@ -2,18 +2,21 @@
 import fs from 'node:fs';
 import { PGlite } from '@electric-sql/pglite';
 import { createFakeSupabase } from './fake-supabase.mjs';
+import { MIGRATIONS } from './migrations.mjs';
 
 const root = new URL('../../', import.meta.url);
 const read = (rel) => fs.readFileSync(new URL(rel, root), 'utf8');
-export const MIGRATION = read('supabase/migrations/20261202000000_careops.sql');
 export const SEED = read('supabase/seed.sql');
 const STUB = read('tests/helpers/supabase-stub.sql');
+const REALTIME = read('tests/helpers/realtime-stub.sql');
 
-export async function freshDb({ seed = true } = {}) {
+// realtime: also install the Realtime stand-in (NOTIFY triggers) used by the fake client's channels.
+export async function freshDb({ seed = true, realtime = false } = {}) {
   const db = new PGlite();
   await db.exec(STUB);
-  await db.exec(MIGRATION);
+  for (const m of MIGRATIONS) await db.exec(read(m));
   if (seed) await db.exec(SEED);
+  if (realtime) await db.exec(REALTIME);
   return db;
 }
 

@@ -1,152 +1,133 @@
 # CareOps — operations platform for on-demand home childcare
 
 [![tests](https://github.com/Utsav16/Careops/actions/workflows/tests.yml/badge.svg)](https://github.com/Utsav16/Careops/actions/workflows/tests.yml)
+[![live site](https://img.shields.io/badge/live-utsav16.github.io%2FCareops-e8772e)](https://utsav16.github.io/Careops/)
 
-Three apps that work together on one free backend:
+Three connected apps for running a babysitting / home-childcare service, on one free backend:
 
-| App | Who uses it | What it does |
+- An **ops console** for the team.
+- A **parent app** for booking.
+- A **caregiver app** for the people who do the visits.
+
+Everything updates live: when a parent books, the request pops up in the ops console within a second.
+
+## Open the apps
+
+| App | Who it's for | Link |
 |---|---|---|
-| **Ops console** (`ops/`) | The operations team | Dispatch with explainable matching, live risk alerts, schedule, caregivers, hiring pipeline, supply planner, families, support inbox, payouts, insights, settings |
-| **Parent app** (`parent/`) | Parents, on their phone | Sign up, add children, book a babysitter at a transparent price, follow the visit live, share the visit code at the door, read the visit summary, rate, message the team |
-| **Caregiver app** (`caregiver/`) | Caregivers, on their phone | Today's visits with a leave-by time, start travel, check in with the parent's code, log the visit, running late / can't make it, schedule, earnings, messages. English, ಕನ್ನಡ, हिंदी |
+| **Home** | Overview and connection status | https://utsav16.github.io/Careops/ |
+| **Ops console** | The operations team (laptop) | https://utsav16.github.io/Careops/ops/ |
+| **Parent app** | Parents (phone) | https://utsav16.github.io/Careops/parent/ |
+| **Caregiver app** | Caregivers (phone) · English, ಕನ್ನಡ, हिंदी | https://utsav16.github.io/Careops/caregiver/ |
 
-The apps are plain HTML, CSS and JavaScript with no build step. The backend is [Supabase](https://supabase.com) (Postgres, sign-in and database functions), which is free to start with. There is **no sample data**: you start with an empty system and add your own areas, caregivers and families.
+On a phone, open the parent or caregiver app and choose **Add to Home screen** to install it like an app.
+
+> The screenshots below use fictional names and data generated for documentation. The live system starts empty.
+
+## Ops console
+
+![Control tower: today's numbers, a ranked "needs attention" list with one-click fixes, and a live cluster map](docs/screenshots/ops-control-tower.png)
+
+| Dispatch board | Booking with ranked caregivers |
+|---|---|
+| ![Dispatch board](docs/screenshots/ops-dispatch.png) | ![Booking drawer](docs/screenshots/ops-booking.png) |
+| **Schedule** | **Insights** |
+| ![Schedule](docs/screenshots/ops-schedule.png) | ![Insights](docs/screenshots/ops-insights.png) |
+| **Caregivers** | **Settings** |
+| ![Caregivers](docs/screenshots/ops-caregivers.png) | ![Settings](docs/screenshots/ops-settings.png) |
+
+## Parent app
+
+| Home | Book | Track & visit code | Summary & rating |
+|---|---|---|---|
+| <img src="docs/screenshots/parent-home.png" width="200" alt="Parent home"> | <img src="docs/screenshots/parent-book.png" width="200" alt="Booking"> | <img src="docs/screenshots/parent-track.png" width="200" alt="Tracking with visit code"> | <img src="docs/screenshots/parent-summary.png" width="200" alt="Visit summary and rating"> |
+
+## Caregiver app
+
+| Today | ಕನ್ನಡ | Visit code | Visit in progress | Earnings |
+|---|---|---|---|---|
+| <img src="docs/screenshots/caregiver-today.png" width="160" alt="Today"> | <img src="docs/screenshots/caregiver-kannada.png" width="160" alt="Kannada"> | <img src="docs/screenshots/caregiver-code.png" width="160" alt="Visit code entry"> | <img src="docs/screenshots/caregiver-visit.png" width="160" alt="Visit in progress"> | <img src="docs/screenshots/caregiver-earnings.png" width="160" alt="Earnings"> |
+
+## What each app does
+
+**Ops console** (`ops/`)
+- **Control tower:** today's numbers, a ranked "needs attention" list (late caregivers, unassigned visits, waiting messages) with one-click fixes, and a live map.
+- **Dispatch:** a board of every visit, with caregiver suggestions ranked by continuity, distance, rating and fair workload, plus auto-assign.
+- **Schedule, Caregivers, Hiring pipeline, Supply planner, Families, Support inbox, Payouts, Insights.**
+- **Settings:** team members and invite codes, service areas, prices, caregiver pay and dispatch rules.
+
+**Parent app** (`parent/`)
+- Sign up, add children, and book 3, 6 or 9 hours at a clear price.
+- See who is coming and get a 4-digit **visit code**.
+- Follow the visit live, read the summary and rate it.
+- Message the team.
+
+**Caregiver app** (`caregiver/`)
+- Today's visits with a **leave-by** time.
+- **Start travel**, then check in with the code the parent reads out.
+- Log the visit and finish.
+- **Running late** and **Can't make it** buttons alert the team at once.
+- Schedule, earnings and paid weeks, messages and training tips, in three languages.
 
 ## How a visit flows
 
-1. A parent requests a time in the parent app (or the team creates the booking for a WhatsApp or phone request). The server checks the hours and computes the price.
-2. The team assigns a caregiver from the ranked suggestions on the Dispatch board.
-3. The parent sees who is coming and gets a 4-digit **visit code**.
-4. The caregiver taps **Start travel**, then enters the code the parent reads out at the door. The code is never sent to the caregiver's phone, and the server locks check-in after 5 wrong tries.
-5. The caregiver logs the visit (fed, nap, activities, a note) and finishes. The parent reads the summary and rates the visit.
-6. Pay accrues per visit (hourly rate + travel + 5★ bonus). The team records weekly payouts, which then show in the caregiver's app.
+1. **Request:** a parent requests a time, or the team adds a WhatsApp or phone booking. The server checks the hours and sets the price.
+2. **Alert:** the request appears in the ops console **instantly**, with an alert.
+3. **Assign:** the team assigns the best-ranked caregiver. The parent sees who is coming, and the caregiver sees the visit, straight away.
+4. **Arrive:** the caregiver taps **Start travel**, then types the **visit code** the parent reads out at the door. The code is never sent to the caregiver's phone, and check-in locks after 5 wrong tries.
+5. **Finish and rate:** the caregiver logs the visit and finishes it. The parent reads the summary and rates the visit.
+6. **Pay:** caregiver pay builds up per visit (hourly rate + travel + 5★ bonus). Each week the team marks payouts as paid, and they show in the caregiver's app.
 
-Every change is saved to the database. The ops console refreshes every 8 seconds, and the phone apps every 12–15 seconds.
+## Set up your own
 
-## Set it up
+You need a free [Supabase](https://supabase.com) project and a static host such as GitHub Pages. In short:
 
-You need a free [Supabase](https://supabase.com) account and somewhere to host static files (GitHub Pages works). Allow about 15 minutes.
+1. In Supabase **SQL Editor**, run the two files in [`supabase/migrations/`](supabase/migrations), in order. Optionally run [`supabase/seed.sql`](supabase/seed.sql) for 14 Bengaluru service areas.
+2. Put your **Project URL** and **publishable key** in [`shared/config.js`](shared/config.js).
+3. Publish the repo with GitHub Pages: **Settings → Pages → main / root**.
+4. Open `/ops/`, create an account, and make yourself admin with `select private.make_admin('you@example.com');`.
 
-### 1. Create the database
+The full walkthrough, with screenshots of what to expect and fixes for common hiccups, is in **[docs/setup.md](docs/setup.md)**.
 
-1. In Supabase, create a new project.
-2. Open **SQL Editor**, paste the whole of [`supabase/migrations/20261202000000_careops.sql`](supabase/migrations/20261202000000_careops.sql) and click **Run**.
-3. Optional: run [`supabase/seed.sql`](supabase/seed.sql) to add 14 Bengaluru service areas (5 live). You can also add areas later in **Ops → Settings → Service areas**.
+## Documentation
 
-### 2. Configure sign-in
+| Guide | What's inside |
+|---|---|
+| [docs/setup.md](docs/setup.md) | Step-by-step setup: Supabase, sign-in settings, publishing, first admin, troubleshooting |
+| [docs/user-guide.md](docs/user-guide.md) | How the team, parents and caregivers use each app day to day |
+| [docs/how-it-works.md](docs/how-it-works.md) | Architecture, security model, live updates, data and tests |
 
-In **Authentication → Sign In / Providers**, keep **Email** enabled.
+## Built with
 
-- **To try it out**, turn off **Confirm email** so new accounts can sign in straight away.
-- **For real use**, keep email confirmation on and set up your own SMTP server under **Authentication → Emails**. Supabase's built-in email is rate-limited and meant for testing.
-
-Under **Authentication → URL Configuration**, set **Site URL** to where you host the apps, for example `https://<user>.github.io/<repo>/`. Then add `https://<user>.github.io/<repo>/**` to **Redirect URLs** so confirmation and password-reset links come back to the right app.
-
-### 3. Connect the apps
-
-Click **Connect** at the top of the Supabase dashboard, or open **Project Settings → API**. Copy the **Project URL** and the **anon / publishable** key into [`shared/config.js`](shared/config.js):
-
-```js
-window.CAREOPS_CONFIG = {
-  supabaseUrl: 'https://abcdefghijkl.supabase.co',
-  supabaseAnonKey: 'eyJhbGciOi…',
-};
-```
-
-The anon key is designed to be public: the database's row-level security decides what each person can see. **Never use the `service_role` or secret key** in these files. The apps refuse it.
-
-If you leave `config.js` empty, each app opens on a **Connect your backend** screen where you can paste the URL and key. They are saved in that browser only, which is handy for testing.
-
-### 4. Publish
-
-On GitHub, go to **Settings → Pages**, choose **Deploy from a branch**, then `main` and `/ (root)`. The site appears at `https://<user>.github.io/<repo>/`, with the three apps at `ops/`, `parent/` and `caregiver/`. Any static host works the same way (Netlify, Cloudflare Pages, or a plain web server).
-
-### 5. Make yourself the admin
-
-1. Open the ops console (`…/ops/`) and create an account.
-2. In Supabase **SQL Editor**, run:
-
-   ```sql
-   select private.make_admin('you@example.com');
-   ```
-
-3. Reload the ops console.
-
-### 6. Get going
-
-- **Settings:** check service areas, prices, caregiver pay, dispatch rules and your support phone number.
-- **Caregivers → Add caregiver.** Open the caregiver, then **Caregiver app → Create invite code**, and send them the message. They open `…/caregiver/`, create an account and enter the code.
-- **Parents** open `…/parent/`, sign up and book. Families who already book with you on WhatsApp can be added under **Families**, then given an invite code so their history appears in their app.
-- **Teammates:** **Settings → Team → Create invite code.** Admins can invite other admins or ops members.
-
-Invite codes work once and expire after 7 days.
-
-## Security model
-
-- **Row-level security on every table.** Only team members can read or change tables directly.
-- **Parents and caregivers only call database functions** (`parent_*`, `cg_*`). Each one checks who is calling and touches only that person's own family or visits. Internal helpers sit in a `private` schema that the API does not expose.
-- **The server decides what matters:** booking prices, service hours (7 AM–10 PM, 3/6/9-hour visits, at least 45 minutes ahead), payouts and visit codes.
-- **Rate limits:** invite codes (brute-force lockout), booking requests (5 an hour per family), messages (30 an hour).
-- **Conflict-safe editing:** every row has a version number. If two people change the same booking at once, the second save is refused and shown the latest version instead of silently overwriting.
-- **Browser hardening:** a Content-Security-Policy allows scripts only from the site and connections only to Supabase. All user text is escaped before it is shown.
-
-The system stores personal data, including children's names and dates of birth. Before going live, publish a privacy notice, collect parents' consent, and follow India's Digital Personal Data Protection Act, 2023, or the law where you operate.
-
-## Run the tests
-
-You need Node.js 20 or newer. Chrome or Edge is needed for the browser tests.
+- **Front end:** plain HTML, CSS and JavaScript. No framework and no build step; it works on any static host.
+- **Backend:** [Supabase](https://supabase.com): Postgres with row-level security, database functions for every parent and caregiver action, email sign-in, and Realtime for live updates.
+- **Tests:** about 90 Node checks against real Postgres compiled to WebAssembly ([PGlite](https://pglite.dev)), plus about 55 browser checks that click through all three apps in headless Chrome or Edge. GitHub Actions runs both on every push.
 
 ```bash
-cd tests
-npm ci                 # installs PGlite (Postgres compiled to WebAssembly)
-npm test               # database rules and functions, ops sync, matching engine
-npm run test:e2e       # clicks through all three apps in headless Chrome/Edge
+cd tests && npm ci && npm test && npm run test:e2e
 ```
-
-- **`npm test`** applies the real migration to a throwaway Postgres (PGlite) and checks it the way the apps use it, as anonymous visitors, strangers, parents, caregivers and staff. It runs 78 checks across:
-  - security rules
-  - pricing
-  - booking rules
-  - the visit-code lockout
-  - sync conflicts
-  - the matching engine
-- **`npm run test:e2e`** opens each app against a fresh in-browser database and goes through the real flows: sign up, onboard, book, assign, check in, finish, rate, cancel, messages, invites, settings and every ops screen.
-  - Screenshots go to `tests/e2e/out/`.
-  - Add `-- --firefox` to also render every screen in Firefox.
-  - The browser is driven over a pipe, so no network port is opened.
-
-GitHub Actions runs both suites on every push.
 
 ## Project structure
 
 ```
-index.html                 landing page: links to the three apps, backend status
-ops/                       ops console (index.html, js/app.js, js/store.js, js/sync.js, js/charts.js, js/views/*)
-parent/                    parent app (index.html, js/api.js, js/app.js, manifest)
-caregiver/                 caregiver app (index.html, js/api.js, js/app.js, manifest)
-shared/
-  config.js                your Supabase URL and anon key
-  css/careops.css          design system for all apps
-  js/util.js, geo.js       helpers, service-area catalogue and travel-time model
-  js/engine.js             matching, dispatch risk, forecasting, metrics (pure functions)
-  js/ui.js, auth.js        UI framework, sign-in screens
-  js/backend.js            Supabase connection and errors
-  vendor/supabase.js       supabase-js 2.120.0 (MIT)
-supabase/
-  migrations/…_careops.sql schema, row-level security, every server function
-  seed.sql                 optional Bengaluru service areas
-tests/                     Node tests, PGlite helpers, browser end-to-end harness
+index.html                 home page: links to the three apps, backend status
+ops/                       ops console (js/app.js, js/store.js, js/sync.js, js/views/*)
+parent/                    parent app
+caregiver/                 caregiver app (English, Kannada, Hindi)
+shared/                    config.js, design system (css/), shared code (js/), icons, supabase-js (vendor/)
+supabase/migrations/       database: tables, security rules, server functions, live updates
+supabase/seed.sql          optional Bengaluru service areas
+docs/                      guides and README screenshots
+tests/                     Node tests, browser end-to-end tests, screenshot generator
+.github/workflows/         CI
 ```
 
-## Known limits and next steps
+## Roadmap
 
-- **Notifications:** there are no SMS, WhatsApp or push messages yet; the apps refresh on a timer. The ops console has ready-to-copy WhatsApp messages. Good next steps are the WhatsApp Business API and Supabase Realtime.
-- **Payments:** parents are not charged in the app and payouts are recorded, not sent. A UPI or payment gateway integration would close this loop.
-- **Sign-in** is email and password. Phone OTP needs an SMS provider, which Supabase supports.
-- **App stores:** the parent and caregiver apps install from the browser ("Add to Home screen"). For the Play Store, wrap them as a Trusted Web Activity (for example with Bubblewrap), which also needs PNG icons.
-- **One time zone:** service hours use the time zone in Settings (default Asia/Kolkata), and the phones are assumed to be in the same zone.
-- **Translations:** the Hindi and Kannada text are first drafts. Have native speakers review them.
-- **Supabase free tier:** projects pause after a week without activity and have a 500 MB database. Upgrade before you rely on it.
+- WhatsApp and SMS notifications (today the ops console has ready-to-copy WhatsApp messages).
+- Online payments for parents (UPI) and automatic payouts.
+- Phone-number OTP sign-in, Play Store packaging (Trusted Web Activity), live GPS tracking.
+- A native-speaker review of the Hindi and Kannada text.
 
 ---
 
