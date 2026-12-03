@@ -160,7 +160,7 @@ async function runScenario(browser, name) {
   return { name, results, errors, shots };
 }
 
-// ---------- pages opened without a backend: they must load (scripts allowed by the CSP) and ask to connect ----------
+// ---------- pages opened without a backend (config.js ignored): they must load under the CSP and ask to connect ----------
 async function runStatic(browser, item) {
   const page = await browser.page({ width: item.mobile ? 412 : 1280, height: 900, mobile: item.mobile, bypassCSP: false });
   const errors = [];
@@ -172,7 +172,7 @@ async function runStatic(browser, item) {
   const csp = [];
   const prev = page.onEvent;
   page.onEvent = (m) => { prev(m); if (m.method === 'Log.entryAdded' && /Content Security Policy|Refused to/i.test(m.params.entry.text)) csp.push(m.params.entry.text); };
-  await page.S('Page.navigate', { url: fileUrl(item.page) });
+  await page.S('Page.navigate', { url: fileUrl(item.page) + '?e2e=unconfigured' });
   let text = '';
   const t0 = Date.now();
   while (Date.now() - t0 < 8000) {

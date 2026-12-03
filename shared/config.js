@@ -6,6 +6,6 @@
    Never put the service_role / secret key here.
    If you leave them empty, each app shows a "Connect your backend" screen instead. */
 window.CAREOPS_CONFIG = {
-  supabaseUrl: '',
-  supabaseAnonKey: '',
+  supabaseUrl: 'https://ytfslhsrznpvcnuloqmv.supabase.co',
+  supabaseAnonKey: 'sb_publishable_LkGwBDIjwCg1IhQgFJ3QxQ_giL4WC60',
 };

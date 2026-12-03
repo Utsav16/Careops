@@ -11,15 +11,19 @@
   // Only for local copies (file:// or localhost), so a published site never loads test code.
   const here = G.document && G.document.currentScript ? G.document.currentScript.src : '';
   const local = G.location && (G.location.protocol === 'file:' || /^(localhost|127\.0\.0\.1)$/.test(G.location.hostname));
+  // ?e2e=unconfigured ignores config.js so the tests can check the "Connect your backend" screen.
+  let unconfigured = false;
   if (local && /[?&]e2e=/.test(G.location.search) && here) {
     const scenario = new URLSearchParams(G.location.search).get('e2e');
-    G.__CAREOPS_E2E__ = import(new URL('../../tests/e2e/harness.mjs', here).href).then((m) => m.boot(scenario));
+    if (scenario === 'unconfigured') unconfigured = true;
+    else G.__CAREOPS_E2E__ = import(new URL('../../tests/e2e/harness.mjs', here).href).then((m) => m.boot(scenario));
   }
 
   function stored() {
     try { return JSON.parse(G.localStorage.getItem(LS_KEY) || '{}') || {}; } catch (e) { return {}; }
   }
   B.config = () => {
+    if (unconfigured) return { url: '', key: '', fromFile: false };
     const c = G.CAREOPS_CONFIG || {};
     const s = stored();
     const fromFile = !!(c.supabaseUrl && c.supabaseAnonKey);
